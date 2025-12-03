@@ -18,6 +18,332 @@ follow_up_end_date = '{follow_up_end}'
 production_date = '{production_date}'
 """
 
+def generate_project_config_code(db, dsa, dss, hds_central):
+    """Generate project_config.ipynb code"""
+    dbc = f"{db}_collab"
+
+    return f"""# Project Configuration
+# =====================
+
+import sys
+import os
+import shutil
+
+# Project directory
+project_directory = os.path.basename(os.path.dirname(dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()))
+
+# Parent directory
+parent_directory = (f'/Workspace{{os.path.dirname(os.path.dirname(dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()))}}')
+
+# Username
+username = spark.sql('select current_user() as user').collect()[0]['user']
+
+# Set working directory to parent to read in functions
+os.chdir(f'{{parent_directory}}')
+project_name = f'{{project_directory}}'
+project_folder = f'{{parent_directory}}/{{project_name}}/'
+
+# Assign to environment
+os.environ['USERNAME'] = username
+os.environ['PROJECT_FOLDER'] = project_folder
+os.environ['PROJECT_NAME'] = project_name
+
+# Disable cache
+spark.conf.set("spark.databricks.io.cache.enabled", "false")
+
+# Database names
+db = '{db}'
+dbc = f'{{db}}_collab'
+dsa = '{dsa}'
+dss = '{dss}'
+
+# Copy current table_mapping from table_management
+hds_central = f'{hds_central}'
+hds_central_management = f'{{hds_central}}/hds_table_management'
+hds_central_monitoring = f'{{hds_central}}/hds_table_monitoring'
+table_mapping_source = f'{{hds_central_management}}/config/table_mapping.json'
+table_mapping_destination = f'{{parent_directory}}/{{project_directory}}/config/table_mapping.json'
+shutil.copyfile(table_mapping_source, table_mapping_destination);
+table_mapping_path = f'{{parent_directory}}/{{project_directory}}/config/table_mapping.json'
+
+archived_base_path = f'{{hds_central_monitoring}}/outputs'
+archive_folders = [f for f in os.listdir(archived_base_path) if os.path.isdir(os.path.join(archived_base_path, f))]
+"""
+
+def generate_table_directory_code(archive_date, project_name, include_tables):
+    """Generate D03-create_table_directory.py code"""
+
+    archive_date_underscore = archive_date.replace("-", "_")
+
+    # Parse which output tables to include
+    table_mapping = {
+        "cohort_demographics (D04)": ("cohort_demographics", "D04-person_id_and_demographics"),
+        "prior_events (D05)": ("prior_mi_events", "D05-prior_mi"),
+        "index_events (D06)": ("index_mi_events", "D06-index_mi"),
+        "lsoa_imd_region (D07)": ("cohort_lsoa_imd_region", "D07-lsoa_region_imd"),
+        "measurements (D09a)": ("cohort_measures", "D09a-measurements"),
+        "comorbidities (D09b)": ("cohort_comorbs", "D09b-comorbidities"),
+        "medications (D09c)": ("cohort_medications", "D09c-medications"),
+        "condition_identification (D09d)": ("cohort_covid_infection", "D09d-covid_infection"),
+        "outcomes (D10)": ("cohort_outcomes", "D10-outcomes"),
+        "cohort_final (D11)": ("cohort_final", "D11-combine_tables")
+    }
+
+    # Build output table section
+    output_tables_section = ""
+    for table_label in include_tables:
+        if table_label in table_mapping:
+            table_name, comment = table_mapping[table_label]
+            output_tables_section += f"""
+    # {comment}
+    '{table_name}': {{
+        'database': dsa,
+        'table_name': f'{{project_name}}__{table_name}'
+    }},
+"""
+
+    project_name_code = "project_name = os.environ['PROJECT_NAME']" if not project_name else f"project_name = '{project_name}'"
+
+    code = f"""# Create Table Directory
+# ======================
+
+%run ./project_config
+
+%run ./parameters
+
+import json
+import os
+from functions.json_utils import write_json_file
+
+# Database names
+db = 'dars_nic_391419_j3w9t'
+dbc = f'{{db}}_collab'
+dsa = 'dsa_391419_j3w9t_collab'
+dss = 'dss_corporate'
+
+# Project name
+{project_name_code}
+
+# Table directory
+archive_date = '{archive_date}'
+archive_date_underscore = archive_date.replace("-", "_")
+
+table_directory = {{
+    # Provisioned datasets
+    'gdppr': {{
+        'database': dbc,
+        'table_name': 'gdppr_dars_nic_391419_j3w9t_archive',
+        'archive_date': archive_date
+    }},
+    'gdppr_all_versions': {{
+        'database': dbc,
+        'table_name': 'gdppr_dars_nic_391419_j3w9t_archive',
+    }},
+    'hes_apc': {{
+        'database': dbc,
+        'table_name': 'hes_apc_all_years_archive',
+        'archive_date': archive_date
+    }},
+    'hes_op': {{
+        'database': dbc,
+        'table_name': 'hes_op_all_years_archive',
+        'archive_date': archive_date
+    }},
+    'hes_ae': {{
+        'database': dbc,
+        'table_name': 'hes_ae_all_years_archive',
+        'archive_date': archive_date
+    }},
+    'deaths': {{
+        'database': dbc,
+        'table_name': 'deaths_dars_nic_391419_j3w9t_archive',
+        'archive_date': archive_date
+    }},
+    'primary_care_meds': {{
+        'database': dbc,
+        'table_name': 'primary_care_meds_dars_nic_391419_j3w9t_archive',
+        'archive_date': archive_date
+    }},
+    'token_pseudo_id_lookup': {{
+        'database': dbc,
+        'table_name': 'token_pseudo_id_lookup_archive',
+        'archive_date': archive_date
+    }},
+
+    # HDS Common Tables - Demographics
+    'gdppr_demographics': {{
+        'database': dsa,
+        'table_name': f'hds_curated_assets__gdppr_demographics',
+        'max_archive_date': archive_date
+    }},
+    'demographics': {{
+        'database': dsa,
+        'table_name': f'hds_curated_assets__demographics_{{archive_date_underscore}}',
+    }},
+    'lsoa_multisource': {{
+        'database': dsa,
+        'table_name': f'hds_curated_assets__lsoa_multisource_{{archive_date_underscore}}',
+    }},
+
+    # HDS Common Tables - HES-APC
+    'hes_apc_diagnosis': {{
+        'database': dsa,
+        'table_name': f'hds_curated_assets__hes_apc_diagnosis_{{archive_date_underscore}}',
+    }},
+    'hes_apc_procedure': {{
+        'database': dsa,
+        'table_name': f'hds_curated_assets__hes_apc_procedure_{{archive_date_underscore}}',
+    }},
+
+    # HDS Common Tables - Other
+    'covid_positive': {{
+        'database': dsa,
+        'table_name': f'hds_curated_assets__covid_positive_{{archive_date_underscore}}',
+    }},
+    {output_tables_section}
+}}
+
+# Write table_directory
+write_json_file(table_directory, path='./config/table_directory.json')
+"""
+
+    return code
+
+def generate_condition_identification_code(condition_name, curated_table_name,
+                                            source_priority_text, lookback_days,
+                                            lookforward_days, target_date_column,
+                                            input_cohort_name, output_table_name):
+    """Generate D09d-condition_identification.ipynb code"""
+
+    if curated_table_name:
+        # Parse source priority
+        source_priority_dict = ""
+        if source_priority_text:
+            lines = source_priority_text.strip().split('\n')
+            for line in lines:
+                if ':' in line:
+                    source, priority = line.split(':')
+                    source = source.strip()
+                    priority = priority.strip()
+                    source_priority_dict += f"    '{source}': {priority},\n"
+
+        code = f"""# {condition_name.replace('_', ' ').title()} Identification
+# {'=' * 60}
+
+%run ./project_config
+
+%run ./parameters
+
+from pyspark.sql import functions as f, DataFrame
+from pyspark.sql.window import Window
+from functions import load_table, save_table, map_column_values
+from functools import reduce
+
+# Load tables
+{input_cohort_name} = load_table('{input_cohort_name}')
+display({input_cohort_name}.limit(100))
+
+{condition_name} = load_table('{curated_table_name}')
+display({condition_name}.limit(100))
+
+# Prepare datasets with source priority
+{condition_name}_source_priority = {{
+{source_priority_dict}}}
+
+{condition_name}_prepared = (
+    {condition_name}
+    .filter(f.col('data_source').isin(list({condition_name}_source_priority.keys())))
+    .transform(
+        map_column_values,
+        map_dict={condition_name}_source_priority,
+        column='data_source', new_column='source_priority'
+    )
+)
+
+# Cohort dates
+cohort_prepared = (
+    {input_cohort_name}
+    .select(
+        'person_id',
+        f.date_sub('{target_date_column}', {lookback_days}).alias('min_date'),
+        f.date_add('{target_date_column}', {lookforward_days}).alias('max_date')
+    )
+)
+
+# Match to cohort
+{condition_name}_all_events = (
+    {condition_name}_prepared
+    .join(
+        cohort_prepared,
+        on='person_id', how='inner'
+    )
+    .filter("(date >= min_date) AND (date <= max_date)")
+)
+
+save_table({condition_name}_all_events, '{condition_name}_all_events')
+
+# Aggregate to get last event
+{condition_name}_all_events = load_table('{condition_name}_all_events')
+
+_win = Window.partitionBy('person_id').orderBy(f.col('date').desc(), 'source_priority')
+
+{condition_name}_last_event = (
+    {condition_name}_all_events
+    .withColumn('rank', f.row_number().over(_win))
+    .filter('rank = 1')
+    .withColumn('flag', f.lit(1))
+)
+
+{condition_name}_last_event = (
+    {condition_name}_last_event
+    .select(
+        'person_id',
+        f.col('flag').alias('{condition_name}_flag'),
+        f.col('date').alias('{condition_name}_date'),
+        f.col('data_source').alias('{condition_name}_source')
+    )
+)
+
+save_table({condition_name}_last_event, '{condition_name}_last_event')
+
+# Save table
+{input_cohort_name} = load_table('{input_cohort_name}')
+{condition_name}_last_event = load_table('{condition_name}_last_event')
+
+{output_table_name} = (
+    {input_cohort_name}
+    .select('person_id')
+    .join(
+        {condition_name}_last_event,
+        on='person_id', how='left'
+    )
+)
+
+save_table({output_table_name}, '{output_table_name}')
+
+# Display
+{output_table_name} = load_table('{output_table_name}')
+display({output_table_name}.limit(100))
+"""
+    else:
+        code = f"""# {condition_name.replace('_', ' ').title()} Identification using Codelists
+# {'=' * 60}
+
+%run ./project_config
+
+%run ./parameters
+
+from pyspark.sql import functions as f, DataFrame
+from pyspark.sql.window import Window
+from functions import load_table, save_table, read_csv_file
+from functools import reduce
+
+# TODO: Add codelist configuration and matching logic
+# This template requires you to specify codelists for the condition
+"""
+
+    return code
+
 def generate_demographics_code(include_valid_nhs, demographic_fields, output_table_name):
     """Generate demographics and cohort setup code"""
     fields_str = ", ".join([f"'{field}'" for field in demographic_fields])
